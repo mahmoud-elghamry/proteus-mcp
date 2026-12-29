@@ -25,7 +25,7 @@ def home():
 
 def data():
     env = os.environ.get("PROTEUS_DATA")
-    roots = ([env] if env else []) + [str(home() / "DATA")] + _DATA_CANDIDATES
+    roots = ([env] if env else []) + [str(home() / "DATA"), str(home())] + _DATA_CANDIDATES
     for root in roots:
         if root and (Path(root) / "LIBRARY").is_dir():
             return Path(root)

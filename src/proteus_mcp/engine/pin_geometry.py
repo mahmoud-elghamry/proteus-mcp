@@ -67,7 +67,7 @@ def _glyph_tip(dsn, name):
                 if size >= 40 and dsn[pos + 8:pos + 10] == b"\x06\x02":
                     child, _ = _string(dsn, pos + 28, pos + size)
                     x, y, rotation = struct.unpack_from("<iiI", dsn, pos + 16)
-                    if child == "$MKRNODE":
+                    if child in ("$MKRNODE", "$MKRBUSNODE"):
                         _need(rotation == 0, "Rotated node marker")
                         nodes.append((x, y))
                     if child == "$MKRORIGIN":

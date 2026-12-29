@@ -58,9 +58,12 @@ def _entities(data):
         _need(kind == 2 and zero == a == 0 and b in (0xFFFFFFFF, 0), "Unknown entity layout")
         records[ref] = {"index": index, "object_id": object_id,
                         "property_index": property_index, "pins": pins, "auxiliary": b}
-    _need(data[pos:pos + 14] == bytes.fromhex("0100000001000000000001000000"),
-          "Unknown entity/property table bridge")
-    return records, data[pos:pos + 14]
+    if data[pos:pos + 14] == bytes.fromhex("0100000001000000000001000000"):
+        bridge = data[pos:pos + 14]
+    else:
+        _need(bytes(data[pos:pos + 12]) == struct.pack("<3I", 1, 1, 1), "Unknown entity/property table bridge")
+        bridge = bytes(data[pos:pos + 12])
+    return records, bridge
 
 
 def _value_properties(properties, value):
@@ -217,7 +220,7 @@ class Circuit:
         self._dsn = self._members["ROOT.DSN"]
         self._cdb = self._members["ROOT.CDB"]
         metadata = ET.fromstring(self._members["PROJECT.XML"])
-        _need(metadata.find("TIMESTAMP").get("FILEVER") in ("830", "840", "847"), "Requires a verified FILEVER 830/840/847 template layout")
+        _need(metadata.find("TIMESTAMP").get("FILEVER") in ("814", "830", "840", "847"), "Requires a verified FILEVER template layout")
         circuits = [match.start() for match in re.finditer(b"ISIS CIRCUIT FILE\x1a\0", self._dsn)]
         _need(len(circuits) == 2, "Requires one user sheet and one default sheet")
         self._root, self._default = circuits

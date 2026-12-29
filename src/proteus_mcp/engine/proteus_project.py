@@ -34,8 +34,8 @@ def _lp(data, offset):
 
 def _cdb_entity_table_offset(data):
     """Locate the entity count after a v7 ROOT sheet's variable-length title."""
-    _need(bytes(data[:21]) == struct.pack("<4I", 7, 1, 1, 0) + b"\x04ROOT",
-          "Requires the verified v7 ROOT sheet header")
+    _need(bytes(data[4:21]) == struct.pack("<3I", 1, 1, 0) + b"\x04ROOT",
+          "Requires the verified ROOT sheet header")
     # The installed Rescap template has an empty title; native STM32 projects
     # also use this layout with a nonempty title such as 'Master Sheet'.
     _, _, title_end = _lp(data, 50)
@@ -147,7 +147,7 @@ class Project:
     def _parse(self):
         dsn, cdb = self._dsn, self._cdb
         _need(dsn.startswith(b"ISIS SCHEMATIC FILE\x1a"), "Unknown DSN header")
-        _need(cdb[:8] == struct.pack("<II", 7, 1), "Requires CDB v7, one-sheet layout")
+        _need(cdb[:4] in (struct.pack("<I", 3), struct.pack("<I", 5), struct.pack("<I", 7)) and cdb[4:8] == struct.pack("<I", 1), "Requires CDB one-sheet layout")
         candidates = []
         # A candidate is accepted only after four complete typed text records,
         # an instance tail, and an exact independently decoded CDB record agree.
