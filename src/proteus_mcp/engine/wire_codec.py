@@ -9,9 +9,12 @@ import struct
 from .proteus_project import _need
 
 
-def wire_record(points, labels=()):
-    # Observed plain, unlabelled WIRE style from the installed official Rescap sample.
-    prefix = bytes.fromhex("00 1d 00 00 00 00 c0 9e 00 00 00 40 00 00 01 ff ff ff 00 ff ff ff 00 02 7f") + b"WIRE\0\0\0"
+def wire_record(points, labels=(), *, bus=False):
+    # Plain WIRE style (Rescap sample) vs thick blue BUS WIRE style (Proteus 8.6 native bus).
+    if bus:
+        prefix = bytes.fromhex("01 21 00 00 00 00 50 53 02 00 00 00 c0 00 01 ff ff ff 00 ff ff ff 00 02 7f") + b"BUS WIRE\0\0\0"
+    else:
+        prefix = bytes.fromhex("00 1d 00 00 00 00 c0 9e 00 00 00 40 00 00 01 ff ff ff 00 ff ff ff 00 02 7f") + b"WIRE\0\0\0"
     _need(2 <= len(points) <= 1000, "A wire needs 2..1000 points")
     _need(all(len(p) == 2 and all(type(v) is int and -2**31 <= v < 2**31 for v in p) for p in points),
           "Coordinates must be signed 32-bit integers")
@@ -132,11 +135,14 @@ def _junction_net(endpoints, requests, preserve_geometry):
             except ValueError as exc:
                 failures.append(str(exc))
         _need(False, "No simple junction bus fits this layout: " + "; ".join(failures))
-    return _junction_records(endpoints, requests, positions, paths, links, (layout or {}).get("labels", {}), preserve_geometry)
+    return _junction_records(endpoints, requests, positions, paths, links,
+                             (layout or {}).get("labels", {}), preserve_geometry,
+                             bus_pins=set((layout or {}).get("bus_pins", ())))
 
 
-def _junction_records(endpoints, requests, positions, paths, links, labels_by_pin, preserve_geometry):
+def _junction_records(endpoints, requests, positions, paths, links, labels_by_pin, preserve_geometry, *, bus_pins=()):
     _need(positions and len(set(positions)) == len(positions), "Duplicate junction positions")
+    bus_pins = {tuple(p) for p in bus_pins}
     degrees, all_paths, wires = [0] * len(positions), [], []
     for endpoint in endpoints:
         path = paths[endpoint["key"]]
@@ -148,7 +154,8 @@ def _junction_records(endpoints, requests, positions, paths, links, labels_by_pi
                    if tuple(label.get("_pin", request["keys"][0])) == endpoint["key"]]
         node = positions.index(tuple(path[-1]))
         degrees[node] += 1
-        wires.append({"endpoint": endpoint, "nodes": [node], "record": wire_record(path, labels)})
+        wires.append({"endpoint": endpoint, "nodes": [node],
+                      "record": wire_record(path, labels, bus=endpoint["key"] in bus_pins)})
         all_paths.append(path)
     adjacency = [set() for _ in positions]
     for link in links:
@@ -160,7 +167,7 @@ def _junction_records(endpoints, requests, positions, paths, links, labels_by_pi
         adjacency[nodes[0]].add(nodes[1]); adjacency[nodes[1]].add(nodes[0])
         for node in nodes:
             degrees[node] += 1
-        wires.append({"nodes": nodes, "record": wire_record(path, link.get("labels", []))})
+        wires.append({"nodes": nodes, "record": wire_record(path, link.get("labels", []), bus=bool(link.get("bus")))})
         all_paths.append(path)
     _need(all(2 <= degree <= 4 for degree in degrees), "Each native junction needs two to four wires")
     _need(len(links) == len(positions) - 1, "Junction layout must form a tree")
@@ -215,7 +222,8 @@ def encode_connected_body(objects, parts, templates, connections, body_offset):
         _need(endpoints[0] != endpoints[1], "Cannot connect a pin to itself")
         parents[find(endpoints[0])] = find(endpoints[1])
         requests.append({"keys": endpoints, "points": connection.get("points"), "layout": connection.get("layout"),
-                         "labels": connection.get("labels", []), "preserve_geometry": connection.get("preserve_geometry", False)})
+                         "labels": connection.get("labels", []), "preserve_geometry": connection.get("preserve_geometry", False),
+                         "bus": bool(connection.get("bus"))})
     groups = {}
     for key, endpoint in endpoints_by_name.items():
         groups.setdefault(find(key), []).append(endpoint)
@@ -238,7 +246,7 @@ def encode_connected_body(objects, parts, templates, connections, body_offset):
               "Wire endpoints do not match pin locations")
         _need(preserve_geometry or (_direction(points[0], points[1]) == first["direction"] and
               _direction(points[-1], points[-2]) == second["direction"]), "Wire violates a pin exit direction")
-        edge = {"endpoints": endpoints, "record": wire_record(points, request["labels"])}
+        edge = {"endpoints": endpoints, "record": wire_record(points, request["labels"], bus=request["bus"])}
         owner = max(endpoints, key=lambda endpoint: endpoint["index"])
         edge["owner_pin"] = owner["pin_order"]
         owned[owner["index"]].append(edge)

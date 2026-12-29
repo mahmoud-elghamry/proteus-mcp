@@ -695,6 +695,63 @@ class Circuit:
                 if target is not None:
                     target.setdefault('labels', []).append(copy.deepcopy(label))
 
+    def add_bus_taps(self, pin, bus_label, tap_specs, *, label_position=None):
+        """Wire a native blue BUS WIRE from a bus pin and branch normal green wires to labeled terminals.
+
+        tap_specs: list of (net_name, (contact_x, contact_y), rotation_deg)
+                   ordered along the bus away from `pin` (e.g. AD0..AD7 above a right-facing bus pin).
+        """
+        pin = self._endpoint(pin)
+        _need(isinstance(bus_label, str) and bus_label, "Bus label must be a non-empty string")
+        _need(len(tap_specs) >= 2, "add_bus_taps needs at least 2 tap terminals")
+        pin_info = next(p for p in self.pins(pin[0]) if p["name"] == pin[1])
+        px, py = pin_info["position"]
+        dx, dy = pin_info["direction"]
+        _need(dx != 0 and dy == 0, "add_bus_taps currently supports horizontal bus pins")
+
+        # Assign unique terminal IDs
+        used_ids = {item["id"] for item in self._terminals}
+        num = 1
+        new_terms = []
+        junctions = []
+        paths = {}
+        for net_name, contact, rot_deg in tap_specs:
+            while f"T{num}" in used_ids:
+                num += 1
+            tid = f"T{num}"
+            used_ids.add(tid)
+            cx, cy = int(contact[0]), int(contact[1])
+            rot_raw = (int(rot_deg) % 360) * 10
+            jpos = (cx, py)
+            junctions.append(jpos)
+            paths[("@TERMINAL_" + tid, "PIN")] = [(cx, cy), jpos]
+            new_terms.append(dict(id=tid, kind="label", name=net_name, pin=pin,
+                                  position=(cx, cy), rotation=rot_raw, preserve_geometry=True))
+
+        # Backbone BUS WIRE from pin -> J0 -> J1 -> ... -> Jn-1
+        paths[pin] = [(px, py), junctions[0]]
+        links = [{"first": a, "second": b, "points": [a, b], "bus": True}
+                 for a, b in zip(junctions, junctions[1:])]
+        if label_position is None:
+            # Place bus label slightly above the first bus segment (matching Proteus style)
+            mid_x = (px + junctions[0][0]) // 2
+            lbl_entry = {"text": bus_label, "position": (mid_x - 200000, py - 240000)}
+        else:
+            lbl_entry = {"text": bus_label, "position": (int(label_position[0]), int(label_position[1]))}
+        layout = {
+            "junctions": junctions,
+            "paths": paths,
+            "links": links,
+            "labels": {pin: [lbl_entry]},
+            "bus_pins": [pin],
+        }
+        new_terms[0]["layout"] = layout
+        connections, terminals = invalidate_routes(self._connections, self._terminals, [pin])
+        terminals = terminals + new_terms
+        self._validate(self._parts, connections, terminals)
+        self._connections, self._terminals = connections, terminals
+        return [t["id"] for t in new_terms]
+
     def add_terminal(self, kind, name, pin=None, *, position=None, rotation=None):
         from .net_objects import TERMINALS
         _need(kind in TERMINALS and isinstance(name, str), 'Unknown terminal kind or invalid name')

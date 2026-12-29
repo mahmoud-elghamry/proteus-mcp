@@ -24,10 +24,15 @@ def _text(data, offset, style, role):
 
 
 def read_wire(data, offset):
-    _need(data[offset:offset + 6] == b"\0\x1d\0\0\0\0" and data[offset + 25:offset + 30] == b"WIRE\0", "Not a plain native wire")
-    count = struct.unpack_from("<H", data, offset + 30)[0]
+    if data[offset:offset + 6] == b"\0\x1d\0\0\0\0" and data[offset + 25:offset + 30] == b"WIRE\0":
+        is_bus, count_off = False, offset + 30
+    elif data[offset:offset + 6] == b"\x01\x21\0\0\0\0" and data[offset + 25:offset + 34] == b"BUS WIRE\0":
+        is_bus, count_off = True, offset + 34
+    else:
+        _need(False, "Not a plain native wire or bus wire")
+    count = struct.unpack_from("<H", data, count_off)[0]
     _need(count < 100, "Too many wire labels")
-    position, labels = offset + 32, []
+    position, labels = count_off + 2, []
     for _ in range(count):
         label, position = _text(data, position, "WIRE LABEL", 48)
         labels.append(label)
@@ -35,7 +40,7 @@ def read_wire(data, offset):
     position += 2
     _need(2 <= count <= 10000 and position + count * 8 <= len(data), "Truncated wire point array")
     points = [struct.unpack_from("<ii", data, position + i * 8) for i in range(count)]
-    return {"offset": offset, "end": position + count * 8, "points": points, "labels": labels}
+    return {"offset": offset, "end": position + count * 8, "points": points, "labels": labels, "bus": is_bus}
 
 
 def read_terminal(data, offset):
@@ -219,8 +224,10 @@ def decode_net_objects(project):
         for index, name in enumerate(names):
             pin_references[(ref, name)] = struct.unpack_from("<I", dsn, position + 4 * index)[0]
         ranges.append((component["dsn_record_start"] - 1, position + 4 * len(names), "component"))
-    for match in re.finditer(b"WIRE\0", dsn[start:end]):
+    for match in re.finditer(b"(?:BUS )?WIRE\0", dsn[start:end]):
         offset = start + match.start() - 25
+        if offset in wires:
+            continue
         try:
             wire = read_wire(dsn, offset)
             _need(start <= offset < wire["end"] <= end, "Wire outside sheet")
@@ -350,10 +357,14 @@ def decode_net_objects(project):
                     first, second = [node["position"] for node in attached]
                     links.append({"first": first, "second": second,
                                   "points": orient(wires[reference]["points"], first, second),
-                                  "labels": wires[reference]["labels"]})
+                                  "labels": wires[reference]["labels"],
+                                  "bus": bool(wires[reference].get("bus"))})
                 labels = {key: wires[reference]["labels"] for key, (_, reference) in endpoints.items()
                           if wires[reference]["labels"]}
+                bus_pins = [key for key, (_, reference) in endpoints.items() if wires[reference].get("bus")]
                 layout = {"paths": paths, "labels": labels}
+                if bus_pins:
+                    layout["bus_pins"] = bus_pins
                 if len(nodes) == 1:
                     layout["junction"] = nodes[0]["position"]
                 else:
